@@ -159,42 +159,88 @@ class Af_Proxy_Http extends Plugin {
 		$doc = new DOMDocument();
 		if (@$doc->loadHTML('<?xml encoding="UTF-8">' . $article["content"])) {
 			$xpath = new DOMXPath($doc);
+
+			// img elements
 			$imgs = $xpath->query("//img[@src]");
 
 			foreach ($imgs as $img) {
-				$new_src = $this->rewrite_url_if_needed($img->getAttribute("src"), $proxy_all);
+				$orig_src = $img->getAttribute('src');
+				$new_src = $this->rewrite_url_if_needed($orig_src, $proxy_all);
 
-				if ($new_src != $img->getAttribute("src")) {
-					$img->setAttribute("src", $new_src);
-					$img->removeAttribute("srcset");
-
+				if ($new_src != $orig_src) {
+					$img->setAttribute('src', $new_src);
 					$need_saving = true;
+				}
+
+				if ($img->hasAttribute('srcset')) {
+					$srcset_items = RSSUtils::decode_srcset($img->getAttribute('srcset'));
+
+					foreach ($srcset_items as &$srcset_item) {
+						$new_url = $this->rewrite_url_if_needed($srcset_item['url'], $proxy_all);
+
+						if ($new_url != $srcset_item['url']) {
+							$srcset_item['url'] = $new_url;
+							$need_saving = true;
+						}
+					}
+
+					$img->setAttribute('srcset', RSSUtils::encode_srcset($srcset_items));
 				}
 			}
 
-			$vids = $xpath->query("(//video|//picture)");
+			// video elements
+			$vids = $xpath->query('//video');
 
 			foreach ($vids as $vid) {
-				if ($vid->hasAttribute("poster")) {
-					$new_src = $this->rewrite_url_if_needed($vid->getAttribute("poster"), $proxy_all);
+				// video elements can have the source URL in the 'src' attribute or nested <source> elements
+				foreach (['poster', 'src'] as $video_attr) {
+					if ($vid->hasAttribute($video_attr)) {
+						$orig_val = $vid->getAttribute($video_attr);
+						$new_val = $this->rewrite_url_if_needed($orig_val, $proxy_all);
 
-					if ($new_src != $vid->getAttribute("poster")) {
-						$vid->setAttribute("poster", $new_src);
-
-						$need_saving = true;
+						if ($new_val != $orig_val) {
+							$vid->setAttribute($video_attr, $new_val);
+							$need_saving = true;
+						}
 					}
 				}
 
-				$vsrcs = $xpath->query("source", $vid);
+				// <source> must have the 'src' attribute, and must not have the 'srcset' attribute,
+				// when used with <video>
+				$video_sources = $xpath->query('source', $vid);
 
-				foreach ($vsrcs as $vsrc) {
-					$new_src = $this->rewrite_url_if_needed($vsrc->getAttribute("src"), $proxy_all);
+				foreach ($video_sources as $video_source) {
+					$old_src = $video_source->getAttribute('src');
+					$new_src = $this->rewrite_url_if_needed($old_src, $proxy_all);
 
-					if ($new_src != $vsrc->getAttribute("src")) {
-						$vid->setAttribute("src", $new_src);
-
+					if ($new_src != $old_src) {
+						$video_source->setAttribute('src', $new_src);
 						$need_saving = true;
 					}
+				}
+			}
+
+			// picture elements
+			$pictures = $xpath->query('//picture');
+
+			foreach ($pictures as $picture) {
+				// <source> must have the 'srcset' attribute, and must not have the 'src' attribute,
+				// when used with <picture>
+				$picture_sources = $xpath->query('source', $picture);
+
+				foreach ($picture_sources as $picture_source) {
+					$srcset_items = RSSUtils::decode_srcset($picture_source->getAttribute('srcset'));
+
+					foreach ($srcset_items as &$srcset_item) {
+						$new_url = $this->rewrite_url_if_needed($srcset_item['url'], $proxy_all);
+
+						if ($new_url != $srcset_item['url']) {
+							$srcset_item['url'] = $new_url;
+							$need_saving = true;
+						}
+					}
+
+					$picture_source->setAttribute('srcset', RSSUtils::encode_srcset($srcset_items));
 				}
 			}
 		}
